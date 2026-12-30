@@ -1,9 +1,31 @@
 "use strict";
 // Mail and support helpers share the authenticated, same-origin API in app.js.
 const mailFolders={inbox:'Inbox',drafts:'Drafts',outbox:'Outbox',sent:'Sent',archive:'Archive',spam:'Spam',trash:'Trash',settings:'Mail settings',organize:'Mail tools'};
+const nativeMailFolders=['inbox','sent','drafts','archive','spam','trash'];
 const mailGlyph={inbox:'inbox',drafts:'chat',outbox:'clock',sent:'check',archive:'apps',spam:'privacy',trash:'dots',settings:'code',organize:'apps'};
 let mail, supportWrite=null;
-function resetMail(){mail={folder:'inbox',rows:[],domains:[],boxes:[],aliases:[],q:'',box:'',offset:0,more:false,detail:null,busy:true,error:'',listed:0,opened:0,settingsRun:0,selected:new Set(),thread:null,threadRun:0,labelId:'',tools:{},toolErrors:{},storage:null,bulkBusy:false,bulkNote:''}}
+function resetMail(){mail={folder:'inbox',rows:[],domains:[],boxes:[],aliases:[],q:'',box:'',offset:0,more:false,detail:null,busy:true,error:'',listed:0,opened:0,settingsRun:0,countsRun:0,folderCounts:null,folderCountsState:'loading',selected:new Set(),thread:null,threadRun:0,labelId:'',tools:{},toolErrors:{},storage:null,bulkBusy:false,bulkNote:''}}
+function parseFolderCounts(d){
+ if(!d||d.scope!=='project'||!d.folders||typeof d.folders!=='object'||Array.isArray(d.folders))return null;
+ const out={};
+ for(const k of nativeMailFolders){
+  if(!Object.hasOwn(d.folders,k))return null;
+  const v=d.folders[k];
+  if(!v||typeof v!=='object'||!Number.isInteger(v.total)||v.total<0||!Number.isInteger(v.unread)||v.unread<0||v.unread>v.total)return null;
+  out[k]={total:v.total,unread:v.unread};
+ }
+ return out;
+}
+function mailFolderCount(k){
+ if(!nativeMailFolders.includes(k))return '';
+ if(mail.folderCountsState==='unavailable'){
+  return '<span class="count count-unavailable" aria-label="Count unavailable" title="Folder counts unavailable">—</span>';
+ }
+ const v=mail.folderCounts?.[k];
+ if(!v)return '';
+ const info=mailFolders[k]+': '+v.total+' '+(v.total===1?'message':'messages')+' ('+v.unread+' unread)';
+ return '<span class="count" aria-label="'+esc(info)+'" title="'+esc(info)+'">'+esc(v.total)+'</span>';
+}
 function mailPath(path=''){return ws(pid)+'/mail'+path}
 function mh(folder){return dest(pid,'mail/'+folder)}
 const opt=(v,text,sel=false)=>'<option value="'+esc(v)+'" '+(sel?'selected':'')+'>'+esc(text)+'</option>';
@@ -15,7 +37,7 @@ function liveMail(ctx){return mail===ctx&&view==='mail'}
 function mailFail(ctx,e){if(!liveMail(ctx)||fail(e))return;ctx.error=e.message;ctx.busy=false;paint()}
 function mailboxOptions(){return mail.boxes.map(x=>opt(x.address,x.address,x.address===mail.box)).join('')}
 function mailSide(){const f=mail.folder;
- return '<aside id="workspace-nav" class="sidebar '+(drawer?'drawer':'')+'"><div class="side-top">'+brand()+'<button class="iconbtn close-nav" data-act="drawer" aria-label="Close navigation">'+icon('close')+'</button></div><div class="project-panel"><div class="project-panel-head"><span>PROJECT MAIL</span></div><label class="project-select"><span class="visually-hidden">Switch mail project</span><select id="mail-project">'+projects.map(p=>opt(p.id,p.name,p.id===pid)).join('')+'</select></label></div><div class="mail-new">'+(mail.boxes.length?mbtn('compose','Compose',true):mlink('settings','Set up a mailbox'))+'</div><div class="side-label">MAILBOX</div><nav aria-label="Mail folders">'+Object.keys(mailFolders).map(k=>'<a '+(k===f?'aria-current="page"':'')+' class="navlink '+(k===f?'selected':'')+'" href="'+mh(k)+'"><span class="navicon inbox">'+icon(mailGlyph[k])+'</span>'+mailFolders[k]+'</a>').join('')+'</nav><div class="side-label tools">WORKSPACE</div><a class="navlink" href="'+dest(pid)+'">'+icon('chat')+' Open Support Desk</a><a class="navlink" href="#projects">'+icon('apps')+' Projects</a><button class="side-logout" data-act="logout">Sign out</button></aside>'
+ return '<aside id="workspace-nav" class="sidebar '+(drawer?'drawer':'')+'"><div class="side-top">'+brand()+'<button class="iconbtn close-nav" data-act="drawer" aria-label="Close navigation">'+icon('close')+'</button></div><div class="project-panel"><div class="project-panel-head"><span>PROJECT MAIL</span></div><label class="project-select"><span class="visually-hidden">Switch mail project</span><select id="mail-project">'+projects.map(p=>opt(p.id,p.name,p.id===pid)).join('')+'</select></label></div><div class="mail-new">'+(mail.boxes.length?mbtn('compose','Compose',true):mlink('settings','Set up a mailbox'))+'</div><div class="side-label">MAILBOX</div><nav aria-label="Mail folders">'+Object.keys(mailFolders).map(k=>'<a '+(k===f?'aria-current="page"':'')+' class="navlink '+(k===f?'selected':'')+'" href="'+mh(k)+'"><span class="navicon inbox">'+icon(mailGlyph[k])+'</span>'+mailFolders[k]+mailFolderCount(k)+'</a>').join('')+'</nav><div class="side-label tools">WORKSPACE</div><a class="navlink" href="'+dest(pid)+'">'+icon('chat')+' Open Support Desk</a><a class="navlink" href="#projects">'+icon('apps')+' Projects</a><button class="side-logout" data-act="logout">Sign out</button></aside>'
 }
 function mailPage(){return '<div class="dash">'+mailSide()+(drawer?'<button class="drawer-overlay" data-act="drawer" aria-label="Close navigation"></button>':'')+'<div class="main-shell"><header class="app-header"><button class="iconbtn mobile-menu" data-act="drawer" aria-label="Open navigation">'+icon('menu')+'</button><div class="app-crumb">'+esc(project().name)+' <span>/</span> <b>Mail</b></div><a class="app-home" href="#projects" aria-label="Projects">'+icon('apps',17)+'<span>Projects</span></a></header>'+(mail.error?'<div class="mail-notice" role="alert">'+esc(mail.error)+' '+mbtn('refresh','Retry')+'</div>':'')+(mail.folder==='settings'?mailSettings():mail.folder==='organize'?mailToolsPage():'<main id="main" class="desk '+(reading?'reading':'')+'">'+mailList()+mailReader()+'</main>')+'</div></div>'}
 function mailList(){
@@ -41,7 +63,7 @@ async function applyBulk(c,op){
   if(!liveMail(c))return;
   done=d.updated.length;failed=d.failed;c.selected=new Set(failed.map(f=>f.id));
   c.bulkNote=done+' of '+ids.length+' updated.'+(failed.length?' '+failed.length+' not updated: '+String(failed[0].reason||'refresh and retry.'):'');
-  await fetchMailList(c.detail?.id);
+  await Promise.all([fetchMailList(c.detail?.id),refreshFolderCounts(c)]);
  }catch(e){if(liveMail(c)&&!fail(e)){c.bulkNote='Could not confirm changes. Refresh before retrying: '+e.message}}finally{c.bulkBusy=false;if(liveMail(c))paint()}
 }
 function attachmentCards(m,path){
@@ -130,17 +152,34 @@ async function previewPart(c,m,idx,trigger){
  modal.innerHTML='<header><h2 id="mail-preview-title">Text preview: '+esc(name)+'</h2><button type="button" class="button plain small" data-act="cancel">Close</button></header><pre></pre>';modal.querySelector('pre').textContent=d.text;document.body.append(modal);modal.addEventListener('close',()=>{modal.remove();if(trigger.isConnected)trigger.focus()},{once:true});modal.showModal()
 }
 async function enterMail(folder){mail.folder=Object.hasOwn(mailFolders,folder)?folder:'inbox';paint();await refreshMail()}
+async function refreshFolderCounts(c,readFn){
+ const n=++c.countsRun,fetcher=readFn||(p=>api(p));
+ try{
+  const d=await fetcher(mailPath('/folders'));
+  if(!liveMail(c)||n!==c.countsRun)return;
+  const parsed=parseFolderCounts(d);
+  c.folderCounts=parsed;
+  c.folderCountsState=parsed?'ready':'unavailable';
+ }catch(e){
+  if(e.status===401){fail(e);return}
+  if(!liveMail(c)||n!==c.countsRun)return;
+  c.folderCounts=null;
+  c.folderCountsState='unavailable';
+ }
+}
 async function refreshMail(){
  const c=mail,n=++c.settingsRun;c.bulkNote='';const prefix=mailPath();
  try {
   // Retry only idempotent reads after a transport interruption. Do not replay writes.
   const read=async path=>{try{return await api(path)}catch(e){if(e.status||!liveMail(c)||n!==c.settingsRun)throw e;return await api(path)}};
+  const countsTask=refreshFolderCounts(c,read);
   const [d,b,a]=await Promise.all(['/domains','/mailboxes','/aliases'].map(k=>read(prefix+k)));
   const optional=[],wanted=c.folder==='settings'?['storage']:c.folder==='outbox'?[]:c.folder==='organize'?['contacts','signatures','templates','labels']:['labels'];
   for(let i=0;i<wanted.length;i+=2){
    if(!liveMail(c)||n!==c.settingsRun)return;
    optional.push(...await Promise.all(wanted.slice(i,i+2).map(async k=>{try{return [k,await read(prefix+(k==='storage'?'/storage':'/tools/'+k+(k==='contacts'&&c.folder==='organize'&&c.contactQuery?'?q='+enc(c.contactQuery):''))),null]}catch(e){if(e.status===401)throw e;return [k,null,e]}})));
   }
+  await countsTask;
   if(!liveMail(c)||n!==c.settingsRun)return;
   c.domains=d.domains;c.boxes=b.mailboxes;c.aliases=a.aliases;c.tools={};c.toolErrors={};c.storage=null;
   for(const [k,data,err] of optional){if(err)c.toolErrors[k]=err.message;else if(k==='storage')c.storage=data;else c.tools[k]=data[k]}
@@ -244,7 +283,7 @@ async function saveMailForm(f,submitter){const c=mail,b=epoch,id=c?.detail?.id,f
    const edit=f.dataset.mode==='edit',reply=['reply','reply-all'].includes(f.dataset.mode),draft=submitter?.value==='draft';const original=f._original;
    const sender=[...c.boxes,...c.aliases].find(x=>x.address===fields.from_address);if(!sender)throw new Error('Refresh mail settings to select an active mailbox.');
    if(!draft&&!fields.to.length&&!fields.cc.length&&!fields.bcc.length)throw new Error('Add at least one test recipient to queue mail.');
-   if(draft||edit){const r=await api(mailPath('/drafts'+(edit?'/'+enc(original.id):'')),{method:edit?'PUT':'POST',body:{...fields,mailbox:sender.mailbox}});if(!liveMail(c))return;if(draft){f.closest('dialog').close();notify('Draft saved in this project.');if(c.folder==='drafts')await fetchMailList(r.message.id);else go(mh('drafts'));return}}
+   if(draft||edit){const r=await api(mailPath('/drafts'+(edit?'/'+enc(original.id):'')),{method:edit?'PUT':'POST',body:{...fields,mailbox:sender.mailbox}});if(!liveMail(c))return;if(draft){f.closest('dialog').close();notify('Draft saved in this project.');if(c.folder==='drafts'){await Promise.all([fetchMailList(r.message.id),refreshFolderCounts(c)]);if(liveMail(c))paint()}else go(mh('drafts'));return}}
    const signature=JSON.stringify(fields);if(!f._intent||f._intent.sig!==signature)f._intent={sig:signature,key:crypto.randomUUID()};
    const result=edit?await api(mailPath('/drafts/'+enc(original.id)+'/send'),{method:'POST',body:{idempotency_key:f._intent.key}}):await api(mailPath('/send'),{method:'POST',body:{...fields,idempotency_key:f._intent.key,...(reply?{reply_to_id:original.id}:{})}});
    if(!liveMail(c))return;f.closest('dialog').close();notify('Local queue: '+queueLabel(result.delivery.status)+'. No external delivery.');if(c.folder==='outbox')await fetchMailList(result.delivery.id);else go(mh('outbox'));return
@@ -276,7 +315,7 @@ async function mailAction(el){const c=mail;if(!liveMail(c)||el.disabled)return;c
  const scope=id+':'+m.updated_at;c.draftIntent=c.draftIntent?.scope===scope?c.draftIntent:{scope,key:crypto.randomUUID()};const r=await api(mailPath('/drafts/'+enc(id)+'/send'),{method:'POST',body:{idempotency_key:c.draftIntent.key}});if(!liveMail(c))return;c.draftIntent=null;notify('Local queue: '+queueLabel(r.delivery.status)+'. No external delivery.');go(mh('outbox'));return}
  if(act==='cancel-send'){if(!confirm('Cancel this local submission if it is still queued?'))return;await api(mailPath('/outbox/'+enc(id)+'/cancel'),{method:'POST',body:{}});if(liveMail(c))await fetchMailList(id);return}
  const base={draft:'drafts',inbound:'inbox',outbound:'sent'}[m.direction];const changes={flag:{starred:!m.starred},read:{is_read:!m.is_read},trash:{folder:'trash'},restore:{folder:base},move:{folder:m.folder==='archive'?base:'archive'},spam:{folder:'spam'}};
- if(changes[act]){await api(mailPath('/messages/'+enc(id)),{method:'PATCH',body:changes[act]});if(liveMail(c))await fetchMailList(id)}
+ if(changes[act]){await api(mailPath('/messages/'+enc(id)),{method:'PATCH',body:changes[act]});if(liveMail(c)){const listTask=fetchMailList(id);if(act!=='flag')await Promise.all([listTask,refreshFolderCounts(c)]);else await listTask;if(liveMail(c))paint()}}
  }catch(e){if(liveMail(c)&&!fail(e))notify(e.message)}finally{if(el.isConnected)el.disabled=false}
 }
 function clearVisibleGrant(e){
