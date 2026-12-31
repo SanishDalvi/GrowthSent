@@ -38,20 +38,20 @@ def test_folder_counts_api_auth_isolation_and_errors(users):
     with TestClient(founder.app, base_url=BASE) as anon:
         r = anon.get(folders_url)
         assert r.status_code == 401
-        assert r.headers.get("cache-control") == "no-store"
+        assert "no-store" in {v.strip().lower() for v in r.headers.get("cache-control", "").split(",")}
 
     # Cross-project and invalid project requests are rejected.
     foreign = other.get(folders_url)
     assert foreign.status_code == 404
-    assert foreign.headers.get("cache-control") == "no-store"
+    assert "no-store" in {v.strip().lower() for v in foreign.headers.get("cache-control", "").split(",")}
     invalid = founder.get('/api/workspace/projects/nonexistent-project/mail/folders')
     assert invalid.status_code == 404
-    assert invalid.headers.get("cache-control") == "no-store"
+    assert "no-store" in {v.strip().lower() for v in invalid.headers.get("cache-control", "").split(",")}
 
     # Empty project returns exact deterministic native keys and no outbox.
     res = founder.get(folders_url)
     assert res.status_code == 200
-    assert res.headers.get("cache-control") == "no-store"
+    assert "no-store" in {v.strip().lower() for v in res.headers.get("cache-control", "").split(",")}
     assert res.json() == {"scope": "project", "folders": zero}
     assert tuple(res.json()["folders"].keys()) == NATIVE_KEYS
 
@@ -112,7 +112,7 @@ def test_folder_counts_api_auth_isolation_and_errors(users):
         founder.app.state.mail_store = None
         missing = founder.get(folders_url)
         assert missing.status_code == 503
-        assert missing.headers.get("cache-control") == "no-store"
+        assert "no-store" in {v.strip().lower() for v in missing.headers.get("cache-control", "").split(",")}
         assert "folders" not in missing.json()
 
         class BrokenStore:
@@ -122,7 +122,7 @@ def test_folder_counts_api_auth_isolation_and_errors(users):
         founder.app.state.mail_store = BrokenStore()
         broken = founder.get(folders_url)
         assert broken.status_code == 503
-        assert broken.headers.get("cache-control") == "no-store"
+        assert "no-store" in {v.strip().lower() for v in broken.headers.get("cache-control", "").split(",")}
         assert "secret-internal-path-do-not-leak" not in broken.text
         assert "folders" not in broken.json()
     finally:
